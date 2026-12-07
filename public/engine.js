@@ -1,0 +1,32 @@
+const V={add:(a,b)=>a.map((n,i)=>n+b[i]),sub:(a,b)=>a.map((n,i)=>n-b[i]),scale:(a,s)=>a.map(n=>n*s),dot:(a,b)=>a.reduce((n,v,i)=>n+v*b[i],0),cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm:a=>{let d=Math.hypot(...a)||1;return a.map(n=>n/d)}};
+function multiply(a,b){const m=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)m[c*4+r]+=a[k*4+r]*b[c*4+k];return m}
+function view(eye,at){const z=V.norm(V.sub(eye,at)),x=V.norm(V.cross([0,1,0],z)),y=V.cross(z,x);return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-V.dot(x,eye),-V.dot(y,eye),-V.dot(z,eye),1])}
+function perspective(fov,aspect,n,f){let t=1/Math.tan(fov/2);return new Float32Array([t/aspect,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0])}
+function model(p,s,ry=0,rz=0){let c=Math.cos(ry),d=Math.sin(ry),u=Math.cos(rz),v=Math.sin(rz);return new Float32Array([c*u*s[0],v*s[0],-d*u*s[0],0,-c*v*s[1],u*s[1],d*v*s[1],0,d*s[2],0,c*s[2],0,...p,1])}
+function normalMatrix(m){const out=[];for(let k=0;k<3;k++){let x=m[k*4],y=m[k*4+1],z=m[k*4+2],d=x*x+y*y+z*z||1;out.push(x/d,y/d,z/d)}return new Float32Array(out)}
+function rgb(c){if(Array.isArray(c))return c;const x=parseInt(c.replace('#',''),16);return[(x>>16&255)/255,(x>>8&255)/255,(x&255)/255]}
+function geometry(type){
+ const p=[],n=[];const tri=(a,b,c,na,nb=na,nc=na)=>{p.push(...a,...b,...c);n.push(...na,...nb,...nc)};
+ if(type==='box'){for(const [axis,sign] of [[0,1],[0,-1],[1,1],[1,-1],[2,1],[2,-1]]){let normal=[0,0,0];normal[axis]=sign;const a=(axis+1)%3,b=(axis+2)%3;const pt=(u,v)=>{let q=[0,0,0];q[axis]=sign*.5;q[a]=u*.5;q[b]=v*.5;return q};let A=pt(-1,-1),B=pt(1,-1),C=pt(1,1),D=pt(-1,1);if(sign>0){tri(A,B,C,normal);tri(A,C,D,normal)}else{tri(A,C,B,normal);tri(A,D,C,normal)}}}
+ else if(type==='sphere'){const seg=20,rings=12;let pt=(i,j)=>{let t=Math.PI*i/rings,a=2*Math.PI*j/seg;return[Math.sin(t)*Math.cos(a),Math.cos(t),Math.sin(t)*Math.sin(a)]};for(let i=0;i<rings;i++)for(let j=0;j<seg;j++){let a=pt(i,j),b=pt(i+1,j),c=pt(i+1,j+1),d=pt(i,j+1);tri(a,b,c,a,b,c);tri(a,c,d,a,c,d)}}
+ else{const seg=24,top=type==='cone'?0:1;for(let j=0;j<seg;j++){let a=2*Math.PI*j/seg,b=2*Math.PI*(j+1)/seg;let a0=[Math.cos(a),-.5,Math.sin(a)],b0=[Math.cos(b),-.5,Math.sin(b)],a1=[Math.cos(a)*top,.5,Math.sin(a)*top],b1=[Math.cos(b)*top,.5,Math.sin(b)*top],na=V.norm([Math.cos(a),1-top,Math.sin(a)]),nb=V.norm([Math.cos(b),1-top,Math.sin(b)]);tri(a0,b0,b1,na,nb,nb);tri(a0,b1,a1,na,nb,na);tri([0,-.5,0],b0,a0,[0,-1,0]);if(top)tri([0,.5,0],a1,b1,[0,1,0])}}
+ return {p:new Float32Array(p),n:new Float32Array(n),count:p.length/3};
+}
+export class Engine{
+ constructor(canvas){this.canvas=canvas;let gl=canvas.getContext('webgl',{antialias:true,alpha:false,preserveDrawingBuffer:true});if(!gl) throw Error('WebGL tidak tersedia');this.gl=gl;
+ const vs=`attribute vec3 aPos;attribute vec3 aNormal;uniform mat4 uM,uVP;uniform mat3 uN;varying mediump vec3 vN,vP;void main(){vec4 p=uM*vec4(aPos,1.);vP=p.xyz;vN=normalize(uN*aNormal);gl_Position=uVP*p;}`;
+ const fs=`precision mediump float; varying mediump vec3 vN,vP;uniform vec3 uColor,uEye,uFog;uniform float uGlow;void main(){vec3 N=normalize(vN),L=normalize(vec3(-.5,1.,.55));float diffuse=max(dot(N,L),0.);float rim=pow(1.-max(dot(N,normalize(uEye-vP)),0.),3.);float spec=pow(max(dot(N,normalize(L+normalize(uEye-vP))),0.),20.);vec3 c=uColor*(.57+.54*diffuse)+vec3(.15,.22,.24)*rim+vec3(.18)*spec+uColor*uGlow;float fog=smoothstep(34.,90.,distance(vP,uEye));gl_FragColor=vec4(mix(c,uFog,fog*.7),1.);}`;
+ const shader=(kind,src)=>{let s=gl.createShader(kind);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s};const pr=gl.createProgram();gl.attachShader(pr,shader(gl.VERTEX_SHADER,vs));gl.attachShader(pr,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));gl.useProgram(pr);this.pr=pr;
+ this.a={p:gl.getAttribLocation(pr,'aPos'),n:gl.getAttribLocation(pr,'aNormal')}; this.u=Object.fromEntries(['M','VP','N','Color','Eye','Fog','Glow'].map(k=>[k,gl.getUniformLocation(pr,'u'+k)]));this.mesh={};for(const t of ['box','sphere','cone','cylinder']){let g=geometry(t);let make=data=>{let b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);return b};this.mesh[t]={p:make(g.p),n:make(g.n),count:g.count}}gl.enable(gl.DEPTH_TEST);gl.enableVertexAttribArray(this.a.p);gl.enableVertexAttribArray(this.a.n);
+ }
+ begin(eye,at,fov=43,fog='#a7e5ed'){let gl=this.gl,c=this.canvas,dpr=Math.min(devicePixelRatio||1,1.6),w=Math.max(1,Math.round(c.clientWidth*dpr)),h=Math.max(1,Math.round(c.clientHeight*dpr));if(c.width!==w||c.height!==h){c.width=w;c.height=h}gl.viewport(0,0,w,h);let color=rgb(fog);gl.clearColor(...color,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);this.vp=multiply(perspective(fov*Math.PI/180,w/h,.1,180),view(eye,at));gl.uniformMatrix4fv(this.u.VP,false,this.vp);gl.uniform3fv(this.u.Eye,eye);gl.uniform3fv(this.u.Fog,color);this.w=c.clientWidth;this.h=c.clientHeight;this.last=null;}
+ draw(type,p,s,color,ry=0,rz=0,glow=0,custom){const gl=this.gl,g=this.mesh[type];if(this.last!==g){gl.bindBuffer(gl.ARRAY_BUFFER,g.p);gl.vertexAttribPointer(this.a.p,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,g.n);gl.vertexAttribPointer(this.a.n,3,gl.FLOAT,false,0,0);this.last=g}const m=custom||model(p,s,ry,rz);gl.uniformMatrix4fv(this.u.M,false,m);gl.uniformMatrix3fv(this.u.N,false,normalMatrix(m));gl.uniform3fv(this.u.Color,rgb(color));gl.uniform1f(this.u.Glow,glow);gl.drawArrays(gl.TRIANGLES,0,g.count)}
+ box(p,s,c,ry=0,rz=0){this.draw('box',p,s,c,ry,rz)}
+ ball(p,s,c,ry=0,rz=0){this.draw('sphere',p,typeof s==='number'?[s,s,s]:s,c,ry,rz)}
+ cyl(p,s,c,ry=0,rz=0){this.draw('cylinder',p,s,c,ry,rz)}
+ cone(p,s,c,ry=0,rz=0){this.draw('cone',p,s,c,ry,rz)}
+ rod(a,b,r,c){const delta=V.sub(b,a),y=V.norm(delta),x=V.norm(V.cross(Math.abs(y[1])>.95?[1,0,0]:[0,1,0],y)),z=V.cross(x,y),m=new Float32Array([...V.scale(x,r),0,...delta,0,...V.scale(z,r),0,...V.scale(V.add(a,b),.5),1]);this.draw('cylinder',[],[],c,0,0,0,m)}
+ project(p){const m=this.vp,[x,y,z]=p;let a=m[0]*x+m[4]*y+m[8]*z+m[12],b=m[1]*x+m[5]*y+m[9]*z+m[13],w=m[3]*x+m[7]*y+m[11]*z+m[15];return {x:(a/w*.5+.5)*this.w,y:(.5-b/w*.5)*this.h,w}}
+}
+export const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+export function qBezier(a,b,c,t){return lerp(lerp(a,b,t),lerp(b,c,t),t)}
